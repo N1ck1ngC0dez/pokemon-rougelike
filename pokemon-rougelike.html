@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Pokémon Roguelike — Master</title>
+<style>
+  body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial; text-align:center; padding:18px; background:#f7fafc; color:#111; }
+  h1 { margin-bottom:8px; }
+  button { margin:6px; padding:8px 12px; font-size:14px; cursor:pointer; }
+  #log { margin-top:14px; border:1px solid #ddd; padding:8px; height:200px; overflow:auto; background:white; text-align:left; max-width:760px; margin-left:auto; margin-right:auto; }
+  .panel { display:inline-block; vertical-align:top; margin:8px; }
+  .hp-container, .exp-container { width:220px; height:18px; border:1px solid #222; margin:6px auto; position:relative; background:#eee; }
+  .hp-bar { height:100%; width:100%; background:green; transition:width .25s; }
+  .exp-bar { height:100%; width:0%; background:#2563eb; transition:width .25s; }
+  .hp-text, .exp-text { position:absolute; width:100%; text-align:center; top:0; color:#fff; font-weight:700; font-size:12px; }
+  #controls, #battleUI { margin-top:8px; }
+  #partyStatus { text-align:left; max-width:760px; margin:10px auto; background:#fff; padding:8px; border:1px solid #ddd; }
+  .party-member { padding:6px 4px; border-bottom:1px solid #eee; }
+  .small { font-size:12px; color:#444; }
+  #moves, #items, #switchButtons { margin-top:10px; }
+</style>
+</head>
+<body>
+<h1>Pokémon Roguelike — Master Build</h1>
+
+<div id="selection" class="panel">
+  <p><strong>Choose starter</strong></p>
+  <button class="chooseBtn" data-pokemon="Bulbasaur">Bulbasaur</button>
+  <button class="chooseBtn" data-pokemon="Charmander">Charmander</button>
+  <button class="chooseBtn" data-pokemon="Squirtle">Squirtle</button>
+  <div style="margin-top:8px"><button id="resetBtn" disabled>Reset Game</button></div>
+</div>
+
+<div id="battleUI" class="panel" style="width:420px;">
+  <div><strong>Active Pokémon</strong></div>
+  <div class="hp-container"><div id="playerHpBar" class="hp-bar"></div><div id="playerHpText" class="hp-text"></div></div>
+  <div class="exp-container"><div id="playerExpBar" class="exp-bar"></div><div id="playerExpText" class="exp-text"></div></div>
+
+  <div style="margin-top:6px"><strong>Wild</strong></div>
+  <div class="hp-container"><div id="enemyHpBar" class="hp-bar"></div><div id="enemyHpText" class="hp-text"></div></div>
+
+  <div id="moves"></div>
+  <div id="items"></div>
+  <div id="switchButtons"></div>
+  <div id="scoreDisplay" class="small"></div>
+</div>
+
+<div id="partyPanel" class="panel" style="width:300px;">
+  <div><strong>Your Party</strong></div>
+  <div id="partyStatus"><em>No Pokémon yet</em></div>
+</div>
+
+<div id="log"></div>
+
+<script>
+/* =========================
+   Master Data & Utilities
+   ========================= */
+
+const allPokemon = {
+  Bulbasaur: { name:"Bulbasaur", type:"Grass", hp:45, moves:[{name:"Tackle",power:10,type:"Normal"},{name:"Vine Whip",power:15,type:"Grass"}],
+    evolvesTo:{ name:"Ivysaur", level:16, hp:60, moves:[{name:"Vine Whip",power:20,type:"Grass"},{name:"Tackle",power:10,type:"Normal"}],
+      evolvesTo:{ name:"Venusaur", level:32, hp:90, moves:[{name:"Razor Leaf",power:25,type:"Grass"},{name:"Solar Beam",power:35,type:"Grass"}] } } },
+  Charmander: { name:"Charmander", type:"Fire", hp:39, moves:[{name:"Scratch",power:10,type:"Normal"},{name:"Ember",power:15,type:"Fire"}],
+    evolvesTo:{ name:"Charmeleon", level:16, hp:58, moves:[{name:"Flamethrower",power:25,type:"Fire"},{name:"Slash",power:20,type:"Normal"}],
+      evolvesTo:{ name:"Charizard", level:36, hp:100, moves:[{name:"Fire Blast",power:40,type:"Fire"},{name:"Air Slash",power:30,type:"Flying"}] } } },
+  Squirtle: { name:"Squirtle", type:"Water", hp:44, moves:[{name:"Tackle",power:10,type:"Normal"},{name:"Water Gun",power:15,type:"Water"}],
+    evolvesTo:{ name:"Wartortle", level:16, hp:59, moves:[{name:"Bubblebeam",power:20,type:"Water"},{name:"Bite",power:15,type:"Normal"}],
+      evolvesTo:{ name:"Blastoise", level:36, hp:95, moves:[{name:"Hydro Pump",power:40,type:"Water"},{name:"Skull Bash",power:30,type:"Normal"}] } } },
+
+  Pidgey: { name:"Pidgey", type:"Flying", hp:35, moves:[{name:"Tackle",power:8,type:"Normal"},{name:"Gust",power:12,type:"Flying"}],
+    evolvesTo:{ name:"Pidgeotto", level:18, hp:63, moves:[{name:"Wing Attack",power:20,type:"Flying"},{name:"Quick Attack",power:15,type:"Normal"}],
+      evolvesTo:{ name:"Pidgeot", level:36, hp:95, moves:[{name:"Hurricane",power:40,type:"Flying"},{name:"Hyper Beam",power:45,type:"Normal"}] } } },
+  Rattata: { name:"Rattata", type:"Normal", hp:30, moves:[{name:"Tackle",power:8,type:"Normal"},{name:"Bite",power:12,type:"Normal"}],
+    evolvesTo:{ name:"Raticate", level:20, hp:55, moves:[{name:"Hyper Fang",power:20,type:"Normal"},{name:"Crunch",power:25,type:"Dark"}] } },
+  Pikachu: { name:"Pikachu", type:"Electric", hp:35, moves:[{name:"Quick Attack",power:10,type:"Normal"},{name:"Thunder Shock",power:15,type:"Electric"}],
+    evolvesTo:{ name:"Raichu", level:22, hp:70, moves:[{name:"Thunderbolt",power:30,type:"Electric"},{name:"Iron Tail",power:25,type:"Steel"}] } },
+  Oddish: { name:"Oddish", type:"Grass", hp:40, moves:[{name:"Absorb",power:12,type:"Grass"},{name:"Tackle",power:8,type:"Normal"}],
+    evolvesTo:{ name:"Gloom", level:21, hp:65, moves:[{name:"Acid",power:15,type:"Poison"},{name:"Razor Leaf",power:20,type:"Grass"}],
+      evolvesTo:{ name:"Vileplume", level:36, hp:90, moves:[{name:"Petal Dance",power:30,type:"Grass"},{name:"Sludge Bomb",power:30,type:"Poison"}] } } },
+  Zubat: { name:"Zubat", type:"Flying", hp:30, moves:[{name:"Leech Life",power:10,type:"Bug"},{name:"Bite",power:12,type:"Normal"}],
+    evolvesTo:{ name:"Golbat", level:22, hp:75, moves:[{name:"Poison Fang",power:25,type:"Poison"},{name:"Wing Attack",power:20,type:"Flying"}],
+      evolvesTo:{ name:"Crobat", level:36, hp:90, moves:[{name:"Air Slash",power:28,type:"Flying"},{name:"Poison Fang",power:22,type:"Poison"}] } } },
+
+  /* Legendary added */
+  Mewtwo: { name:"Mewtwo", type:"Psychic", hp:120, moves:[{name:"Confusion",power:25,type:"Psychic"},{name:"Psychic",power:35,type:"Psychic"}] }
+};
+
+/* DOM refs */
+const logDiv = document.getElementById('log');
+const chooseBtns = document.querySelectorAll('.chooseBtn');
+const resetBtn = document.getElementById('resetBtn');
+const movesDiv = document.getElementById('moves');
+const itemsDiv = document.getElementById('items');
+const switchDiv = document.getElementById('switchButtons');
+const partyStatus = document.getElementById('partyStatus');
+const playerHpBar = document.getElementById('playerHpBar');
+const playerHpText = document.getElementById('playerHpText');
+const playerExpBar = document.getElementById('playerExpBar');
+const playerExpText = document.getElementById('playerExpText');
+const enemyHpBar = document.getElementById('enemyHpBar');
+const enemyHpText = document.getElementById('enemyHpText');
+const scoreDisplay = document.getElementById('scoreDisplay');
+
+/* Game state */
+let party = [];           // array of pokemon objects
+let activeIndex = 0;      // index into party for the active mon
+let enemy = null;
+let score = 0;
+let potions = 3;
+let pokeballs = 5;
+let greatballs = 2;
+let ultraballs = 1;
+
+/* Helpers */
+function log(text){
+  const p = document.createElement('div');
+  p.textContent = text;
+  logDiv.appendChild(p);
+  logDiv.scrollTop = logDiv.scrollHeight;
+}
+
+function deepClone(obj){ return JSON.parse(JSON.stringify(obj)); }
+
+function createPokemonFromBase(base){
+  const copy = deepClone(base);
+  return {
+    name: copy.name,
+    type: copy.type,
+    maxHp: copy.hp,
+    hp: copy.hp,
+    moves: copy.moves,
+    evolvesTo: copy.evolvesTo || null,
+    level: 1,
+    exp: 0,
+    expToNext: 3 // small initial curve
+  };
+}
+
+function player(){ return party[activeIndex]; }
+
+/* =========================
+   UI updates
+   ========================= */
+
+function updateScoreUI(){
+  scoreDisplay.textContent = `Defeated: ${score} | Potions: ${potions} | Poké Balls: ${pokeballs} | Great: ${greatballs} | Ultra: ${ultraballs}`;
+}
+
+function updateBattleBars(){
+  const p = player();
+  if(p){
+    const pPct = Math.max((p.hp / p.maxHp) * 100, 0);
+    playerHpBar.style.width = pPct + "%";
+    playerHpBar.style.backgroundColor = pPct > 50 ? "green" : pPct > 20 ? "orange" : "red";
+    playerHpText.textContent = `${p.name} Lv${p.level} — ${Math.floor(p.hp)}/${p.maxHp} HP`;
+    const expPct = Math.min((p.exp / p.expToNext) * 100, 100);
+    playerExpBar.style.width = expPct + "%";
+    playerExpText.textContent = `EXP ${p.exp}/${p.expToNext}`;
+  } else {
+    playerHpBar.style.width = "0%";
+    playerHpText.textContent = "";
+    playerExpBar.style.width = "0%";
+    playerExpText.textContent = "";
+  }
+
+  if(enemy){
+    const ePct = Math.max((enemy.hp / enemy.maxHp) * 100, 0);
+    enemyHpBar.style.width = ePct + "%";
+    enemyHpBar.style.backgroundColor = ePct > 50 ? "green" : ePct > 20 ? "orange" : "red";
+    enemyHpText.textContent = `${enemy.name} — ${Math.floor(enemy.hp)}/${enemy.maxHp} HP`;
+  } else {
+    enemyHpBar.style.width = "0%";
+    enemyHpText.textContent = "";
+  }
+
+  updatePartyStatus();
+  updateScoreUI();
+}
+
+function updatePartyStatus(){
+  partyStatus.innerHTML = "";
+  if(party.length === 0){
+    partyStatus.innerHTML = "<em>No Pokémon yet</em>";
+    return;
+  }
+  party.forEach((mon, idx) => {
+    const wr = document.createElement('div');
+    wr.className = "party-member";
+    const lead = idx === activeIndex ? "★ " : "";
+    wr.innerHTML = `<strong>${lead}${mon.name} Lv${mon.level}</strong> <span class="small">(${Math.floor(mon.hp)}/${mon.maxHp} HP)</span>`;
+    // HP bar
+    const hpC = document.createElement('div'); hpC.className = 'hp-container';
+    const hpB = document.createElement('div'); hpB.className = 'hp-bar';
+    const hpT = document.createElement('div'); hpT.className = 'hp-text';
+    const hpPct = Math.max((mon.hp / mon.maxHp) * 100, 0);
+    hpB.style.width = hpPct + "%";
+    hpB.style.backgroundColor = hpPct > 50 ? "green" : hpPct > 20 ? "orange" : "red";
+    hpT.textContent = `${Math.floor(mon.hp)}/${mon.maxHp} HP`;
+    hpC.appendChild(hpB); hpC.appendChild(hpT);
+
+    // EXP bar
+    const expC = document.createElement('div'); expC.className = 'exp-container';
+    const expB = document.createElement('div'); expB.className = 'exp-bar';
+    const expT = document.createElement('div'); expT.className = 'exp-text';
+    const needed = mon.expToNext || (mon.level * 3);
+    const expPct = Math.min((mon.exp / needed) * 100, 100);
+    expB.style.width = expPct + "%";
+    expT.textContent = `EXP ${mon.exp}/${needed}`;
+    expC.appendChild(expB); expC.appendChild(expT);
+
+    // switch/select button
+    const btn = document.createElement('button');
+    btn.textContent = idx === activeIndex ? "Active" : "Make Active";
+    btn.disabled = idx === activeIndex || mon.hp <= 0;
+    btn.addEventListener('click', ()=>{
+      activeIndex = idx;
+      log(`You selected ${mon.name} as active Pokémon.`);
+      createMoveButtons();
+      createItemButtons();
+      createSwitchButtons(false);
+      updateBattleBars();
+    });
+
+    wr.appendChild(hpC);
+    wr.appendChild(expC);
+    wr.appendChild(btn);
+
+    partyStatus.appendChild(wr);
+  });
+}
+
+/* =========================
+   Spawning & Battles
+   ========================= */
+
+function spawnEnemy(){
+  // build pool excluding current species to add variety
+  const pool = Object.keys(allPokemon).filter(k => !party.some(mon => mon.name === k));
+  // Legendary chance after 10 defeats
+  if(score >= 10 && Math.random() < 0.10){
+    const base = deepClone(allPokemon["Mewtwo"]);
+    enemy = { ...base, maxHp: base.hp, hp: base.hp };
+    log("⚡ A Legendary Mewtwo appeared! ⚡");
+  } else {
+    const name = pool[Math.floor(Math.random() * pool.length)];
+    const base = deepClone(allPokemon[name]);
+    enemy = { ...base, maxHp: base.hp, hp: base.hp };
+    log(`A wild ${enemy.name} appeared!`);
+  }
+  updateBattleBars();
+}
+
+/* Moves buttons */
+function createMoveButtons(){
+  movesDiv.innerHTML = "";
+  const p = player();
+  if(!p) return;
+  p.moves.forEach((mv, i) => {
+    const btn = document.createElement('button');
+    btn.textContent = `${mv.name} (${mv.power})`;
+    btn.addEventListener('click', ()=> playerAttack(i));
+    btn.disabled = p.hp <= 0 || !enemy || enemy.hp <= 0;
+    movesDiv.appendChild(btn);
+  });
+}
+
+/* Items */
+function createItemButtons(){
+  itemsDiv.innerHTML = "";
+  const pbtn = document.createElement('button');
+  pbtn.textContent = `Potion [+20 HP] (${potions})`;
+  pbtn.disabled = potions <= 0 || !player();
+  pbtn.addEventListener('click', ()=>{
+    if(potions <= 0) return;
+    const p = player();
+    if(!p) return;
+    potions--;
+    p.hp = Math.min(p.hp + 20, p.maxHp);
+    log(`${p.name} used a Potion and recovered HP.`);
+    createItemButtons();
+    updateBattleBars();
+  });
+  itemsDiv.appendChild(pbtn);
+
+  // Ball buttons — call unified attemptCatch
+  const pb = document.createElement('button'); pb.textContent = `Poké Ball (${pokeballs})`;
+  pb.disabled = pokeballs <= 0 || !enemy;
+  pb.addEventListener('click', ()=> attemptCatch('pokeball'));
+  itemsDiv.appendChild(pb);
+
+  const gb = document.createElement('button'); gb.textContent = `Great Ball (${greatballs})`;
+  gb.disabled = greatballs <= 0 || !enemy;
+  gb.addEventListener('click', ()=> attemptCatch('greatball'));
+  itemsDiv.appendChild(gb);
+
+  const ub = document.createElement('button'); ub.textContent = `Ultra Ball (${ultraballs})`;
+  ub.disabled = ultraballs <= 0 || !enemy;
+  ub.addEventListener('click', ()=> attemptCatch('ultraball'));
+  itemsDiv.appendChild(ub);
+
+  // Switch button
+  const sw = document.createElement('button'); sw.textContent = "Switch Pokémon";
+  sw.disabled = party.length <= 1;
+  sw.addEventListener('click', ()=> createSwitchButtons(false));
+  itemsDiv.appendChild(sw);
+}
+
+/* Catch logic with multipliers and Mewtwo special-case */
+function attemptCatch(ballType){
+  if(!enemy) return;
+  let multiplier = 1;
+  if(ballType === 'greatball') multiplier = 1.5;
+  if(ballType === 'ultraball') multiplier = 2;
+
+  // Deduct ball if available, else abort
+  if(ballType === 'pokeball'){ if(pokeballs<=0){ log("No Poké Balls left."); return; } pokeballs--; }
+  if(ballType === 'greatball'){ if(greatballs<=0){ log("No Great Balls left."); return; } greatballs--; }
+  if(ballType === 'ultraball'){ if(ultraballs<=0){ log("No Ultra Balls left."); return; } ultraballs--; }
+
+  // base chance up to 0.5 when enemy HP very low
+  let baseChance = 0.5 * (1 - (enemy.hp / enemy.maxHp));
+  // Legendary makes it harder
+  if(enemy.name === "Mewtwo") baseChance *= 0.25; // much harder
+  const finalChance = baseChance * multiplier;
+
+  log(`You throw a ${ballType.replace('ball',' Ball')}... (chance ${(finalChance*100).toFixed(1)}%)`);
+
+  if(Math.random() < finalChance){
+    log(`🎉 You caught ${enemy.name}! It joined your party.`);
+    // add deep clone and give starting exp/level fields
+    const captured = createPokemonFromBase(deepClone(allPokemon[enemy.name]));
+    party.push(captured);
+    // if no active or active fainted, set it to last caught maybe — we keep current active
+    updatePartyStatus();
+    // spawn another wild
+    spawnEnemy();
+  } else {
+    log(`${enemy.name} broke free!`);
+    // enemy gets a turn
+    enemyAttack();
+  }
+  updateScoreUI();
+  createItemButtons();
+}
+
+/* Switching buttons — force=true means a forced switch after faint (no enemy attack on swap) */
+function createSwitchButtons(force=false){
+  switchDiv.innerHTML = "";
+  party.forEach((mon, idx) => {
+    if(idx === activeIndex) return;
+    const btn = document.createElement('button');
+    btn.textContent = `${mon.name} (${Math.floor(mon.hp)}/${mon.maxHp})`;
+    btn.disabled = mon.hp <= 0;
+    btn.addEventListener('click', ()=>{
+      if(mon.hp <= 0) return;
+      activeIndex = idx;
+      log(`You switched to ${mon.name}.`);
+      createMoveButtons();
+      createItemButtons();
+      createSwitchButtons(false);
+      updateBattleBars();
+      // on manual switch, enemy should attack (classic behaviour)
+      if(!force) enemyAttack();
+      // when forced flag true, it's after faint; DO NOT let enemy immediately attack
+    });
+    switchDiv.appendChild(btn);
+  });
+
+  if(switchDiv.children.length === 0){
+    const p = document.createElement('div');
+    p.textContent = "No other healthy Pokémon to switch to.";
+    switchDiv.appendChild(p);
+  }
+  // reflect the switch UI in party panel too
+  updatePartyStatus();
+}
+
+/* =========================
+   Leveling & Evolution
+   ========================= */
+
+function gainExp(mon, amount){
+  mon.exp += amount;
+  log(`${mon.name} gained ${amount} EXP.`);
+  while(mon.exp >= mon.expToNext){
+    mon.exp -= mon.expToNext;
+    mon.level++;
+    // simple growth: +5 HP per level, +2 power to each move
+    mon.maxHp += 5;
+    mon.hp = mon.maxHp;
+    mon.moves.forEach(m => m.power += 2);
+    log(`${mon.name} leveled up! Now Lv ${mon.level}.`);
+    // check evolution (if chain exists, uses 'evolvesTo' property in base data)
+    evolveIfReady(mon);
+  }
+  updateBattleBars();
+}
+
+function evolveIfReady(mon){
+  // we stored evolvesTo earlier in createPokemonFromBase if present
+  while(mon.evolvesTo && mon.level >= mon.evolvesTo.level){
+    const evo = deepClone(mon.evolvesTo);
+    log(`✨ ${mon.name} is evolving into ${evo.name}!`);
+    // apply evolution: name, stats, moves, next evolvesTo
+    mon.name = evo.name;
+    mon.type = evo.type || mon.type;
+    mon.maxHp = evo.hp;
+    mon.hp = mon.maxHp;
+    mon.moves = evo.moves || mon.moves;
+    mon.evolvesTo = evo.evolvesTo || null;
+    // small bump to next-exp to avoid instant re-evolve
+    mon.exp = 0;
+    mon.expToNext = Math.max(3, mon.expToNext + 2);
+    log(`${mon.name} evolved!`);
+    updatePartyStatus();
+  }
+}
+
+/* =========================
+   Combat
+   ========================= */
+
+function playerAttack(moveIndex){
+  const p = player();
+  if(!p || !enemy || p.hp <= 0) return;
+  const move = p.moves[moveIndex];
+  const mult = typeEffectiveness(move.type, enemy.type);
+  const dmg = Math.max(1, Math.floor(move.power * mult));
+  enemy.hp -= dmg;
+  log(`${p.name} used ${move.name}! ${mult>1 ? "It's super effective!" : ""} (-${dmg} HP)`);
+  updateBattleBars();
+
+  if(enemy.hp <= 0){
+    log(`${enemy.name} fainted!`);
+    score++;
+    // active mon gains EXP (we use 1 exp per faint for simplicity)
+    gainExp(p, 1);
+    updateScoreUI();
+    // small heal after victory
+    p.hp = Math.min(p.maxHp, p.hp + 8);
+    spawnEnemy();
+  } else {
+    enemyAttack();
+  }
+}
+
+function enemyAttack(){
+  if(!enemy) return;
+  if(enemy.hp <= 0) return;
+  const move = enemy.moves[Math.floor(Math.random() * enemy.moves.length)];
+  const p = player();
+  if(!p) return;
+  const mult = typeEffectiveness(move.type, p.type);
+  const dmg = Math.max(1, Math.floor(move.power * mult));
+  p.hp -= dmg;
+  log(`${enemy.name} used ${move.name}! ${mult>1 ? "It's super effective!" : ""} (-${dmg} HP)`);
+  updateBattleBars();
+  if(p.hp <= 0){
+    p.hp = 0;
+    log(`${p.name} fainted!`);
+    // check for other alive Pokémon to force switch
+    const alive = party.findIndex(m => m.hp > 0);
+    if(alive !== -1){
+      // If there is at least one alive (maybe same index if not changed), force user to pick
+      log("Choose another Pokémon to continue.");
+      createSwitchButtons(true); // forced switch; swapping won't trigger enemyAttack
+    } else {
+      log("All your Pokémon fainted! Game Over.");
+      movesDiv.innerHTML = "";
+      itemsDiv.innerHTML = "";
+      switchDiv.innerHTML = "";
+    }
+  }
+}
+
+/* Type effectiveness (simple rules) */
+function typeEffectiveness(moveType, targetType){
+  if(moveType === "Fire" && targetType === "Grass") return 2;
+  if(moveType === "Grass" && targetType === "Water") return 2;
+  if(moveType === "Water" && targetType === "Fire") return 2;
+  // simple fallback
+  return 1;
+}
+
+/* =========================
+   Startup, selection, reset
+   ========================= */
+
+chooseBtns.forEach(btn => {
+  btn.addEventListener('click', ()=>{
+    const base = deepClone(allPokemon[btn.dataset.pokemon]);
+    const starter = createPokemonFromBase(base);
+    // if starter has evolvesTo, carry chain into object (convert from base)
+    starter.evolvesTo = base.evolvesTo ? deepClone(base.evolvesTo) : null;
+    party = [ starter ];
+    activeIndex = 0;
+    score = 0; potions = 3; pokeballs = 5; greatballs = 2; ultraballs = 1;
+    log(`You chose ${starter.name} as your starter!`);
+    spawnEnemy();
+    createMoveButtons();
+    createItemButtons();
+    createSwitchButtons(false);
+    updateBattleBars();
+    updatePartyStatus();
+    updateScoreUI();
+    resetBtn.disabled = false;
+  });
+});
+
+resetBtn.addEventListener('click', ()=>{
+  party = []; enemy = null; activeIndex = 0; score = 0;
+  potions = 3; pokeballs = 5; greatballs = 2; ultraballs = 1;
+  logDiv.innerHTML = "";
+  movesDiv.innerHTML = ""; itemsDiv.innerHTML = ""; switchDiv.innerHTML = "";
+  partyStatus.innerHTML = "<em>No Pokémon yet</em>";
+  playerHpBar.style.width = "0%"; playerHpText.textContent = "";
+  playerExpBar.style.width = "0%"; playerExpText.textContent = "";
+  enemyHpBar.style.width = "0%"; enemyHpText.textContent = "";
+  scoreDisplay.textContent = "";
+  resetBtn.disabled = true;
+  log("Game reset. Choose a starter to begin.");
+});
+
+/* Initial message */
+log("Welcome! Choose a starter to begin your roguelike adventure.");
+
+/* Expose update on window for convenience (dev) */
+window._update = updateBattleBars;
+
+</script>
+</body>
+</html>
