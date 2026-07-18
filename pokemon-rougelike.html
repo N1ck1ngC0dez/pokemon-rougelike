@@ -52,39 +52,17 @@
 
 <div id="log"></div>
 
+<script src="js/pokemon-core.js"></script>
 <script>
 /* =========================
    Master Data & Utilities
    ========================= */
 
-const allPokemon = {
-  Bulbasaur: { name:"Bulbasaur", type:"Grass", hp:45, moves:[{name:"Tackle",power:10,type:"Normal"},{name:"Vine Whip",power:15,type:"Grass"}],
-    evolvesTo:{ name:"Ivysaur", level:16, hp:60, moves:[{name:"Vine Whip",power:20,type:"Grass"},{name:"Tackle",power:10,type:"Normal"}],
-      evolvesTo:{ name:"Venusaur", level:32, hp:90, moves:[{name:"Razor Leaf",power:25,type:"Grass"},{name:"Solar Beam",power:35,type:"Grass"}] } } },
-  Charmander: { name:"Charmander", type:"Fire", hp:39, moves:[{name:"Scratch",power:10,type:"Normal"},{name:"Ember",power:15,type:"Fire"}],
-    evolvesTo:{ name:"Charmeleon", level:16, hp:58, moves:[{name:"Flamethrower",power:25,type:"Fire"},{name:"Slash",power:20,type:"Normal"}],
-      evolvesTo:{ name:"Charizard", level:36, hp:100, moves:[{name:"Fire Blast",power:40,type:"Fire"},{name:"Air Slash",power:30,type:"Flying"}] } } },
-  Squirtle: { name:"Squirtle", type:"Water", hp:44, moves:[{name:"Tackle",power:10,type:"Normal"},{name:"Water Gun",power:15,type:"Water"}],
-    evolvesTo:{ name:"Wartortle", level:16, hp:59, moves:[{name:"Bubblebeam",power:20,type:"Water"},{name:"Bite",power:15,type:"Normal"}],
-      evolvesTo:{ name:"Blastoise", level:36, hp:95, moves:[{name:"Hydro Pump",power:40,type:"Water"},{name:"Skull Bash",power:30,type:"Normal"}] } } },
-
-  Pidgey: { name:"Pidgey", type:"Flying", hp:35, moves:[{name:"Tackle",power:8,type:"Normal"},{name:"Gust",power:12,type:"Flying"}],
-    evolvesTo:{ name:"Pidgeotto", level:18, hp:63, moves:[{name:"Wing Attack",power:20,type:"Flying"},{name:"Quick Attack",power:15,type:"Normal"}],
-      evolvesTo:{ name:"Pidgeot", level:36, hp:95, moves:[{name:"Hurricane",power:40,type:"Flying"},{name:"Hyper Beam",power:45,type:"Normal"}] } } },
-  Rattata: { name:"Rattata", type:"Normal", hp:30, moves:[{name:"Tackle",power:8,type:"Normal"},{name:"Bite",power:12,type:"Normal"}],
-    evolvesTo:{ name:"Raticate", level:20, hp:55, moves:[{name:"Hyper Fang",power:20,type:"Normal"},{name:"Crunch",power:25,type:"Dark"}] } },
-  Pikachu: { name:"Pikachu", type:"Electric", hp:35, moves:[{name:"Quick Attack",power:10,type:"Normal"},{name:"Thunder Shock",power:15,type:"Electric"}],
-    evolvesTo:{ name:"Raichu", level:22, hp:70, moves:[{name:"Thunderbolt",power:30,type:"Electric"},{name:"Iron Tail",power:25,type:"Steel"}] } },
-  Oddish: { name:"Oddish", type:"Grass", hp:40, moves:[{name:"Absorb",power:12,type:"Grass"},{name:"Tackle",power:8,type:"Normal"}],
-    evolvesTo:{ name:"Gloom", level:21, hp:65, moves:[{name:"Acid",power:15,type:"Poison"},{name:"Razor Leaf",power:20,type:"Grass"}],
-      evolvesTo:{ name:"Vileplume", level:36, hp:90, moves:[{name:"Petal Dance",power:30,type:"Grass"},{name:"Sludge Bomb",power:30,type:"Poison"}] } } },
-  Zubat: { name:"Zubat", type:"Flying", hp:30, moves:[{name:"Leech Life",power:10,type:"Bug"},{name:"Bite",power:12,type:"Normal"}],
-    evolvesTo:{ name:"Golbat", level:22, hp:75, moves:[{name:"Poison Fang",power:25,type:"Poison"},{name:"Wing Attack",power:20,type:"Flying"}],
-      evolvesTo:{ name:"Crobat", level:36, hp:90, moves:[{name:"Air Slash",power:28,type:"Flying"},{name:"Poison Fang",power:22,type:"Poison"}] } } },
-
-  /* Legendary added */
-  Mewtwo: { name:"Mewtwo", type:"Psychic", hp:120, moves:[{name:"Confusion",power:25,type:"Psychic"},{name:"Psychic",power:35,type:"Psychic"}] }
-};
+/* Core game logic lives in js/pokemon-core.js (also unit tested in Node). */
+const allPokemon = PokemonCore.allPokemon;
+const deepClone = PokemonCore.deepClone;
+const createPokemonFromBase = PokemonCore.createPokemonFromBase;
+const typeEffectiveness = PokemonCore.typeEffectiveness;
 
 /* DOM refs */
 const logDiv = document.getElementById('log');
@@ -118,23 +96,6 @@ function log(text){
   p.textContent = text;
   logDiv.appendChild(p);
   logDiv.scrollTop = logDiv.scrollHeight;
-}
-
-function deepClone(obj){ return JSON.parse(JSON.stringify(obj)); }
-
-function createPokemonFromBase(base){
-  const copy = deepClone(base);
-  return {
-    name: copy.name,
-    type: copy.type,
-    maxHp: copy.hp,
-    hp: copy.hp,
-    moves: copy.moves,
-    evolvesTo: copy.evolvesTo || null,
-    level: 1,
-    exp: 0,
-    expToNext: 3 // small initial curve
-  };
 }
 
 function player(){ return party[activeIndex]; }
@@ -309,20 +270,13 @@ function createItemButtons(){
 /* Catch logic with multipliers and Mewtwo special-case */
 function attemptCatch(ballType){
   if(!enemy) return;
-  let multiplier = 1;
-  if(ballType === 'greatball') multiplier = 1.5;
-  if(ballType === 'ultraball') multiplier = 2;
 
   // Deduct ball if available, else abort
   if(ballType === 'pokeball'){ if(pokeballs<=0){ log("No Poké Balls left."); return; } pokeballs--; }
   if(ballType === 'greatball'){ if(greatballs<=0){ log("No Great Balls left."); return; } greatballs--; }
   if(ballType === 'ultraball'){ if(ultraballs<=0){ log("No Ultra Balls left."); return; } ultraballs--; }
 
-  // base chance up to 0.5 when enemy HP very low
-  let baseChance = 0.5 * (1 - (enemy.hp / enemy.maxHp));
-  // Legendary makes it harder
-  if(enemy.name === "Mewtwo") baseChance *= 0.25; // much harder
-  const finalChance = baseChance * multiplier;
+  const finalChance = PokemonCore.catchChance(enemy, ballType);
 
   log(`You throw a ${ballType.replace('ball',' Ball')}... (chance ${(finalChance*100).toFixed(1)}%)`);
 
@@ -381,40 +335,28 @@ function createSwitchButtons(force=false){
    ========================= */
 
 function gainExp(mon, amount){
-  mon.exp += amount;
-  log(`${mon.name} gained ${amount} EXP.`);
-  while(mon.exp >= mon.expToNext){
-    mon.exp -= mon.expToNext;
-    mon.level++;
-    // simple growth: +5 HP per level, +2 power to each move
-    mon.maxHp += 5;
-    mon.hp = mon.maxHp;
-    mon.moves.forEach(m => m.power += 2);
-    log(`${mon.name} leveled up! Now Lv ${mon.level}.`);
-    // check evolution (if chain exists, uses 'evolvesTo' property in base data)
-    evolveIfReady(mon);
-  }
+  // Core mutates the mon and returns an ordered event list to render.
+  PokemonCore.applyExp(mon, amount).forEach(e => {
+    if(e.type === 'exp'){
+      log(`${e.name} gained ${e.amount} EXP.`);
+    } else if(e.type === 'levelup'){
+      log(`${e.name} leveled up! Now Lv ${e.level}.`);
+    } else if(e.type === 'evolve'){
+      log(`✨ ${e.from} is evolving into ${e.to}!`);
+      log(`${e.to} evolved!`);
+      updatePartyStatus();
+    }
+  });
   updateBattleBars();
 }
 
 function evolveIfReady(mon){
-  // we stored evolvesTo earlier in createPokemonFromBase if present
-  while(mon.evolvesTo && mon.level >= mon.evolvesTo.level){
-    const evo = deepClone(mon.evolvesTo);
-    log(`✨ ${mon.name} is evolving into ${evo.name}!`);
-    // apply evolution: name, stats, moves, next evolvesTo
-    mon.name = evo.name;
-    mon.type = evo.type || mon.type;
-    mon.maxHp = evo.hp;
-    mon.hp = mon.maxHp;
-    mon.moves = evo.moves || mon.moves;
-    mon.evolvesTo = evo.evolvesTo || null;
-    // small bump to next-exp to avoid instant re-evolve
-    mon.exp = 0;
-    mon.expToNext = Math.max(3, mon.expToNext + 2);
-    log(`${mon.name} evolved!`);
+  // Core mutates the mon and returns evolution events to render.
+  PokemonCore.evolve(mon).forEach(e => {
+    log(`✨ ${e.from} is evolving into ${e.to}!`);
+    log(`${e.to} evolved!`);
     updatePartyStatus();
-  }
+  });
 }
 
 /* =========================
@@ -426,7 +368,7 @@ function playerAttack(moveIndex){
   if(!p || !enemy || p.hp <= 0) return;
   const move = p.moves[moveIndex];
   const mult = typeEffectiveness(move.type, enemy.type);
-  const dmg = Math.max(1, Math.floor(move.power * mult));
+  const dmg = PokemonCore.computeDamage(move, enemy.type);
   enemy.hp -= dmg;
   log(`${p.name} used ${move.name}! ${mult>1 ? "It's super effective!" : ""} (-${dmg} HP)`);
   updateBattleBars();
@@ -452,7 +394,7 @@ function enemyAttack(){
   const p = player();
   if(!p) return;
   const mult = typeEffectiveness(move.type, p.type);
-  const dmg = Math.max(1, Math.floor(move.power * mult));
+  const dmg = PokemonCore.computeDamage(move, p.type);
   p.hp -= dmg;
   log(`${enemy.name} used ${move.name}! ${mult>1 ? "It's super effective!" : ""} (-${dmg} HP)`);
   updateBattleBars();
@@ -472,15 +414,6 @@ function enemyAttack(){
       switchDiv.innerHTML = "";
     }
   }
-}
-
-/* Type effectiveness (simple rules) */
-function typeEffectiveness(moveType, targetType){
-  if(moveType === "Fire" && targetType === "Grass") return 2;
-  if(moveType === "Grass" && targetType === "Water") return 2;
-  if(moveType === "Water" && targetType === "Fire") return 2;
-  // simple fallback
-  return 1;
 }
 
 /* =========================
