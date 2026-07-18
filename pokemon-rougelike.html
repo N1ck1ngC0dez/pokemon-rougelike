@@ -108,9 +108,21 @@ let activeIndex = 0;      // index into party for the active mon
 let enemy = null;
 let score = 0;
 let potions = 3;
-let pokeballs = 5;
-let greatballs = 2;
-let ultraballs = 1;
+
+/* Ball metadata (label + catch multiplier + starting count) drives the item
+   buttons, catch logic and item reset so those stay in one place. */
+const ballTypes = {
+  pokeball:  { label: "Poké Ball",  multiplier: 1,   start: 5 },
+  greatball: { label: "Great Ball", multiplier: 1.5, start: 2 },
+  ultraball: { label: "Ultra Ball", multiplier: 2,   start: 1 },
+};
+let balls = { pokeball: 5, greatball: 2, ultraball: 1 };
+
+function resetItems(){
+  potions = 3;
+  balls = {};
+  for(const key in ballTypes) balls[key] = ballTypes[key].start;
+}
 
 /* Helpers */
 function log(text){
@@ -139,24 +151,56 @@ function createPokemonFromBase(base){
 
 function player(){ return party[activeIndex]; }
 
+/* Shared UI/battle helpers (used by both the active-battle panel and the
+   party panel, and by both the player and enemy combat paths). */
+function hpColor(pct){ return pct > 50 ? "green" : pct > 20 ? "orange" : "red"; }
+
+function renderHpBar(barEl, textEl, hp, maxHp, label){
+  const pct = Math.max((hp / maxHp) * 100, 0);
+  barEl.style.width = pct + "%";
+  barEl.style.backgroundColor = hpColor(pct);
+  textEl.textContent = label;
+}
+
+function renderExpBar(barEl, textEl, exp, needed){
+  const pct = Math.min((exp / needed) * 100, 100);
+  barEl.style.width = pct + "%";
+  textEl.textContent = `EXP ${exp}/${needed}`;
+}
+
+function makeWild(name){
+  const base = deepClone(allPokemon[name]);
+  return { ...base, maxHp: base.hp, hp: base.hp };
+}
+
+function performAttack(attacker, defender, move){
+  const mult = typeEffectiveness(move.type, defender.type);
+  const dmg = Math.max(1, Math.floor(move.power * mult));
+  defender.hp -= dmg;
+  log(`${attacker.name} used ${move.name}! ${mult > 1 ? "It's super effective!" : ""} (-${dmg} HP)`);
+  return dmg;
+}
+
+function rebuildBattleUI(){
+  createMoveButtons();
+  createItemButtons();
+  createSwitchButtons(false);
+  updateBattleBars();
+}
+
 /* =========================
    UI updates
    ========================= */
 
 function updateScoreUI(){
-  scoreDisplay.textContent = `Defeated: ${score} | Potions: ${potions} | Poké Balls: ${pokeballs} | Great: ${greatballs} | Ultra: ${ultraballs}`;
+  scoreDisplay.textContent = `Defeated: ${score} | Potions: ${potions} | Poké Balls: ${balls.pokeball} | Great: ${balls.greatball} | Ultra: ${balls.ultraball}`;
 }
 
 function updateBattleBars(){
   const p = player();
   if(p){
-    const pPct = Math.max((p.hp / p.maxHp) * 100, 0);
-    playerHpBar.style.width = pPct + "%";
-    playerHpBar.style.backgroundColor = pPct > 50 ? "green" : pPct > 20 ? "orange" : "red";
-    playerHpText.textContent = `${p.name} Lv${p.level} — ${Math.floor(p.hp)}/${p.maxHp} HP`;
-    const expPct = Math.min((p.exp / p.expToNext) * 100, 100);
-    playerExpBar.style.width = expPct + "%";
-    playerExpText.textContent = `EXP ${p.exp}/${p.expToNext}`;
+    renderHpBar(playerHpBar, playerHpText, p.hp, p.maxHp, `${p.name} Lv${p.level} — ${Math.floor(p.hp)}/${p.maxHp} HP`);
+    renderExpBar(playerExpBar, playerExpText, p.exp, p.expToNext);
   } else {
     playerHpBar.style.width = "0%";
     playerHpText.textContent = "";
@@ -165,10 +209,7 @@ function updateBattleBars(){
   }
 
   if(enemy){
-    const ePct = Math.max((enemy.hp / enemy.maxHp) * 100, 0);
-    enemyHpBar.style.width = ePct + "%";
-    enemyHpBar.style.backgroundColor = ePct > 50 ? "green" : ePct > 20 ? "orange" : "red";
-    enemyHpText.textContent = `${enemy.name} — ${Math.floor(enemy.hp)}/${enemy.maxHp} HP`;
+    renderHpBar(enemyHpBar, enemyHpText, enemy.hp, enemy.maxHp, `${enemy.name} — ${Math.floor(enemy.hp)}/${enemy.maxHp} HP`);
   } else {
     enemyHpBar.style.width = "0%";
     enemyHpText.textContent = "";
@@ -193,10 +234,7 @@ function updatePartyStatus(){
     const hpC = document.createElement('div'); hpC.className = 'hp-container';
     const hpB = document.createElement('div'); hpB.className = 'hp-bar';
     const hpT = document.createElement('div'); hpT.className = 'hp-text';
-    const hpPct = Math.max((mon.hp / mon.maxHp) * 100, 0);
-    hpB.style.width = hpPct + "%";
-    hpB.style.backgroundColor = hpPct > 50 ? "green" : hpPct > 20 ? "orange" : "red";
-    hpT.textContent = `${Math.floor(mon.hp)}/${mon.maxHp} HP`;
+    renderHpBar(hpB, hpT, mon.hp, mon.maxHp, `${Math.floor(mon.hp)}/${mon.maxHp} HP`);
     hpC.appendChild(hpB); hpC.appendChild(hpT);
 
     // EXP bar
@@ -204,9 +242,7 @@ function updatePartyStatus(){
     const expB = document.createElement('div'); expB.className = 'exp-bar';
     const expT = document.createElement('div'); expT.className = 'exp-text';
     const needed = mon.expToNext || (mon.level * 3);
-    const expPct = Math.min((mon.exp / needed) * 100, 100);
-    expB.style.width = expPct + "%";
-    expT.textContent = `EXP ${mon.exp}/${needed}`;
+    renderExpBar(expB, expT, mon.exp, needed);
     expC.appendChild(expB); expC.appendChild(expT);
 
     // switch/select button
@@ -216,10 +252,7 @@ function updatePartyStatus(){
     btn.addEventListener('click', ()=>{
       activeIndex = idx;
       log(`You selected ${mon.name} as active Pokémon.`);
-      createMoveButtons();
-      createItemButtons();
-      createSwitchButtons(false);
-      updateBattleBars();
+      rebuildBattleUI();
     });
 
     wr.appendChild(hpC);
@@ -239,13 +272,11 @@ function spawnEnemy(){
   const pool = Object.keys(allPokemon).filter(k => !party.some(mon => mon.name === k));
   // Legendary chance after 10 defeats
   if(score >= 10 && Math.random() < 0.10){
-    const base = deepClone(allPokemon["Mewtwo"]);
-    enemy = { ...base, maxHp: base.hp, hp: base.hp };
+    enemy = makeWild("Mewtwo");
     log("⚡ A Legendary Mewtwo appeared! ⚡");
   } else {
     const name = pool[Math.floor(Math.random() * pool.length)];
-    const base = deepClone(allPokemon[name]);
-    enemy = { ...base, maxHp: base.hp, hp: base.hp };
+    enemy = makeWild(name);
     log(`A wild ${enemy.name} appeared!`);
   }
   updateBattleBars();
@@ -283,21 +314,15 @@ function createItemButtons(){
   });
   itemsDiv.appendChild(pbtn);
 
-  // Ball buttons — call unified attemptCatch
-  const pb = document.createElement('button'); pb.textContent = `Poké Ball (${pokeballs})`;
-  pb.disabled = pokeballs <= 0 || !enemy;
-  pb.addEventListener('click', ()=> attemptCatch('pokeball'));
-  itemsDiv.appendChild(pb);
-
-  const gb = document.createElement('button'); gb.textContent = `Great Ball (${greatballs})`;
-  gb.disabled = greatballs <= 0 || !enemy;
-  gb.addEventListener('click', ()=> attemptCatch('greatball'));
-  itemsDiv.appendChild(gb);
-
-  const ub = document.createElement('button'); ub.textContent = `Ultra Ball (${ultraballs})`;
-  ub.disabled = ultraballs <= 0 || !enemy;
-  ub.addEventListener('click', ()=> attemptCatch('ultraball'));
-  itemsDiv.appendChild(ub);
+  // Ball buttons — built from ballTypes metadata, all routed to attemptCatch
+  for(const key in ballTypes){
+    const info = ballTypes[key];
+    const btn = document.createElement('button');
+    btn.textContent = `${info.label} (${balls[key]})`;
+    btn.disabled = balls[key] <= 0 || !enemy;
+    btn.addEventListener('click', ()=> attemptCatch(key));
+    itemsDiv.appendChild(btn);
+  }
 
   // Switch button
   const sw = document.createElement('button'); sw.textContent = "Switch Pokémon";
@@ -309,14 +334,13 @@ function createItemButtons(){
 /* Catch logic with multipliers and Mewtwo special-case */
 function attemptCatch(ballType){
   if(!enemy) return;
-  let multiplier = 1;
-  if(ballType === 'greatball') multiplier = 1.5;
-  if(ballType === 'ultraball') multiplier = 2;
+  const info = ballTypes[ballType];
+  if(!info) return;
+  const multiplier = info.multiplier;
 
   // Deduct ball if available, else abort
-  if(ballType === 'pokeball'){ if(pokeballs<=0){ log("No Poké Balls left."); return; } pokeballs--; }
-  if(ballType === 'greatball'){ if(greatballs<=0){ log("No Great Balls left."); return; } greatballs--; }
-  if(ballType === 'ultraball'){ if(ultraballs<=0){ log("No Ultra Balls left."); return; } ultraballs--; }
+  if(balls[ballType] <= 0){ log(`No ${info.label}s left.`); return; }
+  balls[ballType]--;
 
   // base chance up to 0.5 when enemy HP very low
   let baseChance = 0.5 * (1 - (enemy.hp / enemy.maxHp));
@@ -329,7 +353,7 @@ function attemptCatch(ballType){
   if(Math.random() < finalChance){
     log(`🎉 You caught ${enemy.name}! It joined your party.`);
     // add deep clone and give starting exp/level fields
-    const captured = createPokemonFromBase(deepClone(allPokemon[enemy.name]));
+    const captured = createPokemonFromBase(allPokemon[enemy.name]);
     party.push(captured);
     // if no active or active fainted, set it to last caught maybe — we keep current active
     updatePartyStatus();
@@ -356,10 +380,7 @@ function createSwitchButtons(force=false){
       if(mon.hp <= 0) return;
       activeIndex = idx;
       log(`You switched to ${mon.name}.`);
-      createMoveButtons();
-      createItemButtons();
-      createSwitchButtons(false);
-      updateBattleBars();
+      rebuildBattleUI();
       // on manual switch, enemy should attack (classic behaviour)
       if(!force) enemyAttack();
       // when forced flag true, it's after faint; DO NOT let enemy immediately attack
@@ -425,10 +446,7 @@ function playerAttack(moveIndex){
   const p = player();
   if(!p || !enemy || p.hp <= 0) return;
   const move = p.moves[moveIndex];
-  const mult = typeEffectiveness(move.type, enemy.type);
-  const dmg = Math.max(1, Math.floor(move.power * mult));
-  enemy.hp -= dmg;
-  log(`${p.name} used ${move.name}! ${mult>1 ? "It's super effective!" : ""} (-${dmg} HP)`);
+  performAttack(p, enemy, move);
   updateBattleBars();
 
   if(enemy.hp <= 0){
@@ -451,10 +469,7 @@ function enemyAttack(){
   const move = enemy.moves[Math.floor(Math.random() * enemy.moves.length)];
   const p = player();
   if(!p) return;
-  const mult = typeEffectiveness(move.type, p.type);
-  const dmg = Math.max(1, Math.floor(move.power * mult));
-  p.hp -= dmg;
-  log(`${enemy.name} used ${move.name}! ${mult>1 ? "It's super effective!" : ""} (-${dmg} HP)`);
+  performAttack(enemy, p, move);
   updateBattleBars();
   if(p.hp <= 0){
     p.hp = 0;
@@ -495,13 +510,10 @@ chooseBtns.forEach(btn => {
     starter.evolvesTo = base.evolvesTo ? deepClone(base.evolvesTo) : null;
     party = [ starter ];
     activeIndex = 0;
-    score = 0; potions = 3; pokeballs = 5; greatballs = 2; ultraballs = 1;
+    score = 0; resetItems();
     log(`You chose ${starter.name} as your starter!`);
     spawnEnemy();
-    createMoveButtons();
-    createItemButtons();
-    createSwitchButtons(false);
-    updateBattleBars();
+    rebuildBattleUI();
     updatePartyStatus();
     updateScoreUI();
     resetBtn.disabled = false;
@@ -510,7 +522,7 @@ chooseBtns.forEach(btn => {
 
 resetBtn.addEventListener('click', ()=>{
   party = []; enemy = null; activeIndex = 0; score = 0;
-  potions = 3; pokeballs = 5; greatballs = 2; ultraballs = 1;
+  resetItems();
   logDiv.innerHTML = "";
   movesDiv.innerHTML = ""; itemsDiv.innerHTML = ""; switchDiv.innerHTML = "";
   partyStatus.innerHTML = "<em>No Pokémon yet</em>";
