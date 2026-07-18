@@ -87,20 +87,27 @@ const allPokemon = {
 };
 
 /* DOM refs */
-const logDiv = document.getElementById('log');
+function getRequiredElement(id){
+  const el = document.getElementById(id);
+  if(!el) throw new Error(`Missing required DOM element: #${id}`);
+  return el;
+}
+
+const logDiv = getRequiredElement('log');
 const chooseBtns = document.querySelectorAll('.chooseBtn');
-const resetBtn = document.getElementById('resetBtn');
-const movesDiv = document.getElementById('moves');
-const itemsDiv = document.getElementById('items');
-const switchDiv = document.getElementById('switchButtons');
-const partyStatus = document.getElementById('partyStatus');
-const playerHpBar = document.getElementById('playerHpBar');
-const playerHpText = document.getElementById('playerHpText');
-const playerExpBar = document.getElementById('playerExpBar');
-const playerExpText = document.getElementById('playerExpText');
-const enemyHpBar = document.getElementById('enemyHpBar');
-const enemyHpText = document.getElementById('enemyHpText');
-const scoreDisplay = document.getElementById('scoreDisplay');
+if(chooseBtns.length === 0) throw new Error("No starter buttons (.chooseBtn) found in the page.");
+const resetBtn = getRequiredElement('resetBtn');
+const movesDiv = getRequiredElement('moves');
+const itemsDiv = getRequiredElement('items');
+const switchDiv = getRequiredElement('switchButtons');
+const partyStatus = getRequiredElement('partyStatus');
+const playerHpBar = getRequiredElement('playerHpBar');
+const playerHpText = getRequiredElement('playerHpText');
+const playerExpBar = getRequiredElement('playerExpBar');
+const playerExpText = getRequiredElement('playerExpText');
+const enemyHpBar = getRequiredElement('enemyHpBar');
+const enemyHpText = getRequiredElement('enemyHpText');
+const scoreDisplay = getRequiredElement('scoreDisplay');
 
 /* Game state */
 let party = [];           // array of pokemon objects
@@ -120,7 +127,41 @@ function log(text){
   logDiv.scrollTop = logDiv.scrollHeight;
 }
 
-function deepClone(obj){ return JSON.parse(JSON.stringify(obj)); }
+/* Surface errors to the player log and the console instead of letting them
+   disappear silently into an event-handler stack. */
+function reportError(context, err){
+  const message = err && err.message ? err.message : String(err);
+  console.error(`[${context}]`, err);
+  log(`⚠️ Error during ${context}: ${message}`);
+}
+
+/* Wrap an event handler so a thrown error is reported rather than swallowed. */
+function safe(context, fn){
+  return function(...args){
+    try {
+      return fn.apply(this, args);
+    } catch (err) {
+      reportError(context, err);
+    }
+  };
+}
+
+function deepClone(obj){
+  if(obj === undefined || obj === null){
+    throw new Error("Cannot clone an empty value.");
+  }
+  try {
+    return JSON.parse(JSON.stringify(obj));
+  } catch (err) {
+    throw new Error(`Failed to clone object: ${err.message}`);
+  }
+}
+
+function getPokemonBase(name){
+  const base = allPokemon[name];
+  if(!base) throw new Error(`Unknown Pokémon species: "${name}".`);
+  return base;
+}
 
 function createPokemonFromBase(base){
   const copy = deepClone(base);
@@ -213,14 +254,14 @@ function updatePartyStatus(){
     const btn = document.createElement('button');
     btn.textContent = idx === activeIndex ? "Active" : "Make Active";
     btn.disabled = idx === activeIndex || mon.hp <= 0;
-    btn.addEventListener('click', ()=>{
+    btn.addEventListener('click', safe('select Pokémon', ()=>{
       activeIndex = idx;
       log(`You selected ${mon.name} as active Pokémon.`);
       createMoveButtons();
       createItemButtons();
       createSwitchButtons(false);
       updateBattleBars();
-    });
+    }));
 
     wr.appendChild(hpC);
     wr.appendChild(expC);
@@ -239,14 +280,18 @@ function spawnEnemy(){
   const pool = Object.keys(allPokemon).filter(k => !party.some(mon => mon.name === k));
   // Legendary chance after 10 defeats
   if(score >= 10 && Math.random() < 0.10){
-    const base = deepClone(allPokemon["Mewtwo"]);
+    const base = deepClone(getPokemonBase("Mewtwo"));
     enemy = { ...base, maxHp: base.hp, hp: base.hp };
     log("⚡ A Legendary Mewtwo appeared! ⚡");
-  } else {
+  } else if(pool.length > 0){
     const name = pool[Math.floor(Math.random() * pool.length)];
-    const base = deepClone(allPokemon[name]);
+    const base = deepClone(getPokemonBase(name));
     enemy = { ...base, maxHp: base.hp, hp: base.hp };
     log(`A wild ${enemy.name} appeared!`);
+  } else {
+    // No new species left to spawn — stop battling rather than crashing.
+    enemy = null;
+    log("There are no more wild Pokémon to battle right now.");
   }
   updateBattleBars();
 }
@@ -259,7 +304,7 @@ function createMoveButtons(){
   p.moves.forEach((mv, i) => {
     const btn = document.createElement('button');
     btn.textContent = `${mv.name} (${mv.power})`;
-    btn.addEventListener('click', ()=> playerAttack(i));
+    btn.addEventListener('click', safe('attack', ()=> playerAttack(i)));
     btn.disabled = p.hp <= 0 || !enemy || enemy.hp <= 0;
     movesDiv.appendChild(btn);
   });
@@ -271,7 +316,7 @@ function createItemButtons(){
   const pbtn = document.createElement('button');
   pbtn.textContent = `Potion [+20 HP] (${potions})`;
   pbtn.disabled = potions <= 0 || !player();
-  pbtn.addEventListener('click', ()=>{
+  pbtn.addEventListener('click', safe('use Potion', ()=>{
     if(potions <= 0) return;
     const p = player();
     if(!p) return;
@@ -280,29 +325,29 @@ function createItemButtons(){
     log(`${p.name} used a Potion and recovered HP.`);
     createItemButtons();
     updateBattleBars();
-  });
+  }));
   itemsDiv.appendChild(pbtn);
 
   // Ball buttons — call unified attemptCatch
   const pb = document.createElement('button'); pb.textContent = `Poké Ball (${pokeballs})`;
   pb.disabled = pokeballs <= 0 || !enemy;
-  pb.addEventListener('click', ()=> attemptCatch('pokeball'));
+  pb.addEventListener('click', safe('catch', ()=> attemptCatch('pokeball')));
   itemsDiv.appendChild(pb);
 
   const gb = document.createElement('button'); gb.textContent = `Great Ball (${greatballs})`;
   gb.disabled = greatballs <= 0 || !enemy;
-  gb.addEventListener('click', ()=> attemptCatch('greatball'));
+  gb.addEventListener('click', safe('catch', ()=> attemptCatch('greatball')));
   itemsDiv.appendChild(gb);
 
   const ub = document.createElement('button'); ub.textContent = `Ultra Ball (${ultraballs})`;
   ub.disabled = ultraballs <= 0 || !enemy;
-  ub.addEventListener('click', ()=> attemptCatch('ultraball'));
+  ub.addEventListener('click', safe('catch', ()=> attemptCatch('ultraball')));
   itemsDiv.appendChild(ub);
 
   // Switch button
   const sw = document.createElement('button'); sw.textContent = "Switch Pokémon";
   sw.disabled = party.length <= 1;
-  sw.addEventListener('click', ()=> createSwitchButtons(false));
+  sw.addEventListener('click', safe('open switch menu', ()=> createSwitchButtons(false)));
   itemsDiv.appendChild(sw);
 }
 
@@ -329,7 +374,7 @@ function attemptCatch(ballType){
   if(Math.random() < finalChance){
     log(`🎉 You caught ${enemy.name}! It joined your party.`);
     // add deep clone and give starting exp/level fields
-    const captured = createPokemonFromBase(deepClone(allPokemon[enemy.name]));
+    const captured = createPokemonFromBase(getPokemonBase(enemy.name));
     party.push(captured);
     // if no active or active fainted, set it to last caught maybe — we keep current active
     updatePartyStatus();
@@ -352,7 +397,7 @@ function createSwitchButtons(force=false){
     const btn = document.createElement('button');
     btn.textContent = `${mon.name} (${Math.floor(mon.hp)}/${mon.maxHp})`;
     btn.disabled = mon.hp <= 0;
-    btn.addEventListener('click', ()=>{
+    btn.addEventListener('click', safe('switch Pokémon', ()=>{
       if(mon.hp <= 0) return;
       activeIndex = idx;
       log(`You switched to ${mon.name}.`);
@@ -363,7 +408,7 @@ function createSwitchButtons(force=false){
       // on manual switch, enemy should attack (classic behaviour)
       if(!force) enemyAttack();
       // when forced flag true, it's after faint; DO NOT let enemy immediately attack
-    });
+    }));
     switchDiv.appendChild(btn);
   });
 
@@ -383,6 +428,10 @@ function createSwitchButtons(force=false){
 function gainExp(mon, amount){
   mon.exp += amount;
   log(`${mon.name} gained ${amount} EXP.`);
+  // Guard against a non-positive threshold, which would otherwise loop forever.
+  if(!(mon.expToNext > 0)){
+    throw new Error(`Invalid expToNext (${mon.expToNext}) for ${mon.name}.`);
+  }
   while(mon.exp >= mon.expToNext){
     mon.exp -= mon.expToNext;
     mon.level++;
@@ -488,8 +537,8 @@ function typeEffectiveness(moveType, targetType){
    ========================= */
 
 chooseBtns.forEach(btn => {
-  btn.addEventListener('click', ()=>{
-    const base = deepClone(allPokemon[btn.dataset.pokemon]);
+  btn.addEventListener('click', safe('choose starter', ()=>{
+    const base = deepClone(getPokemonBase(btn.dataset.pokemon));
     const starter = createPokemonFromBase(base);
     // if starter has evolvesTo, carry chain into object (convert from base)
     starter.evolvesTo = base.evolvesTo ? deepClone(base.evolvesTo) : null;
@@ -505,10 +554,10 @@ chooseBtns.forEach(btn => {
     updatePartyStatus();
     updateScoreUI();
     resetBtn.disabled = false;
-  });
+  }));
 });
 
-resetBtn.addEventListener('click', ()=>{
+resetBtn.addEventListener('click', safe('reset game', ()=>{
   party = []; enemy = null; activeIndex = 0; score = 0;
   potions = 3; pokeballs = 5; greatballs = 2; ultraballs = 1;
   logDiv.innerHTML = "";
@@ -520,7 +569,12 @@ resetBtn.addEventListener('click', ()=>{
   scoreDisplay.textContent = "";
   resetBtn.disabled = true;
   log("Game reset. Choose a starter to begin.");
-});
+}));
+
+/* Catch any error that escapes an event handler or async task so it is
+   surfaced to the player and console instead of being silently dropped. */
+window.addEventListener('error', (e)=> reportError('runtime', e.error || e.message));
+window.addEventListener('unhandledrejection', (e)=> reportError('async operation', e.reason));
 
 /* Initial message */
 log("Welcome! Choose a starter to begin your roguelike adventure.");
